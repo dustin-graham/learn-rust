@@ -353,7 +353,9 @@ writeFileSync(CACHE_FILE, JSON.stringify(cache));
 function lessonSections() {
   const out = [];
   for (const week of weeks) {
-    for (const path of lessonsOf(week)) {
+    const fundamentals = `${week.base}/fundamentals.md`;
+    const paths = [...lessonsOf(week), ...(existsSync(join(ROOT, fundamentals)) ? [fundamentals] : [])];
+    for (const path of paths) {
       const md = read(path);
       const lesson = titleOf(md, path);
       const heads = [...md.matchAll(/^#{2,3}\s+(.+)$/gm)];
@@ -394,8 +396,70 @@ function addStudy(cards) {
   return cards;
 }
 
+const STOP = new Set('about after again also because before being between could does doing during every first other should their there these thing those through under until where which while would your yours with without what when this that from have into more most only same some such than then them they very will make makes made using used'.split(' '));
+
+/** Terms that identify a question's topic: code spans count most, then long words. */
+function topicTerms(text) {
+  const terms = new Map();
+  for (const m of text.matchAll(/`([^`]{2,40})`/g)) terms.set(m[1].toLowerCase(), 3);
+  for (const w of text.toLowerCase().replace(/`[^`]*`/g, ' ').match(/[a-z][a-z_]{4,}/g) ?? []) {
+    if (!STOP.has(w) && !terms.has(w)) terms.set(w, 1);
+  }
+  return terms;
+}
+
+function score(section, terms) {
+  const text = section.text.toLowerCase();
+  let total = 0;
+  for (const [t, w] of terms) if (text.includes(t)) total += w;
+  // Summaries repeat every topic; prefer the section that teaches it.
+  if (/^(key points|what you will learn|exercises?|further reading)/i.test(section.section)) total *= 0.4;
+  return total;
+}
+
+/**
+ * Where to study for an interview card, without the review page (it holds the answer).
+ * With lesson references: the best-matching section of each referenced lesson.
+ * Without: the best-matching sections of this week's lessons (or earlier weeks).
+ */
+function addInterviewStudy(cards) {
+  const sections = lessonSections();
+  const link = (x) => ({ path: x.path, anchor: x.anchor, lesson: x.lesson, section: x.section });
+  for (const c of cards) {
+    const terms = topicTerms(`${c.question}\n${c.answer}`);
+    const lessonRefs = c.refs.filter((p) => !p.endsWith('/review.md'));
+    let study = [];
+    if (lessonRefs.length) {
+      for (const p of lessonRefs) {
+        const best = sections.filter((x) => x.path === p).map((x) => [score(x, terms), x]).sort((a, b) => b[0] - a[0])[0];
+        const lesson = sections.find((x) => x.path === p);
+        study.push(best && best[0] > 0 ? link(best[1]) : { path: p, anchor: '', lesson: lesson?.lesson ?? p, section: '' });
+      }
+    } else {
+      const ranked = sections
+        .filter((x) => x.week <= c.week)
+        .map((x) => [score(x, terms) * (x.week === c.week ? 1.5 : 1), x])
+        .filter(([sc]) => sc > 0)
+        .sort((a, b) => b[0] - a[0]);
+      const seen = new Set();
+      for (const [, x] of ranked) {
+        if (seen.has(x.path)) continue; // one section per lesson
+        seen.add(x.path);
+        study.push(link(x));
+        if (study.length >= 2) break;
+      }
+      if (!study.length) {
+        const w = weeks[c.week - 1];
+        study.push({ path: `${w.base}/README.md`, anchor: '', lesson: `Week ${w.n} overview`, section: '' });
+      }
+    }
+    c.study = study;
+  }
+  return cards;
+}
+
 const court = addStudy(courtCards(snippets, cache));
-const interview = interviewCards();
+const interview = addInterviewStudy(interviewCards());
 const weekTitles = weeks.map((w) => titleOf(read(`${w.base}/README.md`), w.base).replace(/^Week\s+\d+\s*[:—–-]\s*/i, ''));
 writeFileSync(
   join(OUT, 'decks.json'),

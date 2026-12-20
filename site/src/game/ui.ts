@@ -3,8 +3,8 @@
 
 import hljs from 'highlight.js/lib/core';
 import './game.css';
-import { toHtml, inlineHtml, resolveLink } from '../render';
-import { files, titleOf } from '../content';
+import { toHtml, inlineHtml, resolveLink, slugify } from '../render';
+import { files } from '../content';
 import {
   weeks,
   courtCards,
@@ -14,6 +14,7 @@ import {
   shuffle,
   type CourtCard,
   type InterviewCard,
+  type StudyLink,
 } from './decks';
 import {
   grade,
@@ -160,6 +161,116 @@ function onSwipe(el: HTMLElement, cb: (dir: -1 | 1) => void) {
 }
 
 // ---------- study links ------------------------------------------------------------
+
+// ---------- studying before you answer ----------------------------------------------
+
+/** The markdown of one section of a course file (or the whole file when anchor is empty). */
+function sectionMarkdown(path: string, anchor: string): string {
+  const md = files.get(path) ?? '';
+  if (!anchor) return md;
+  const lines = md.split('\n');
+  let start = -1;
+  let level = 0;
+  let fence = false;
+  for (let k = 0; k < lines.length; k++) {
+    if (/^```/.test(lines[k])) fence = !fence;
+    if (fence) continue;
+    const h = lines[k].match(/^(#{1,6})\s+(.+)$/);
+    if (!h) continue;
+    if (start < 0) {
+      if (slugify(h[2].replace(/[*`]/g, '')) === anchor) {
+        start = k;
+        level = h[1].length;
+      }
+    } else if (h[1].length <= level) {
+      return lines.slice(start, k).join('\n');
+    }
+  }
+  return start < 0 ? md : lines.slice(start).join('\n');
+}
+
+const normalizeCode = (code: string) => code.replace(/\/\/.*$/gm, '').replace(/\s+/g, '');
+
+/**
+ * Hide the card's own snippet (and the rustc output right after it) in study
+ * material, so reading the lesson teaches the idea without giving the answer.
+ */
+function hideSnippet(md: string, code: string): string {
+  const target = normalizeCode(code);
+  return md.replace(/```rust[^\n]*\n([\s\S]*?)```(\s*```text\n[\s\S]*?```)?/g, (block, body: string) =>
+    normalizeCode(body) === target ? '> *This is the snippet on your card. It is hidden here, so you can still answer it.*' : block,
+  );
+}
+
+/** Show study material in a sheet over the game, so the card stays as it is. */
+function openSheet(link: StudyLink, hideCode: string | null) {
+  const title = link.section ? `${link.lesson} › ${link.section}` : link.lesson;
+  let text = sectionMarkdown(link.path, link.anchor);
+  if (hideCode) text = hideSnippet(text, hideCode);
+  const back = document.createElement('div');
+  back.className = 'g-sheet-back';
+  back.innerHTML = `
+    <div class="g-sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <header><b>${esc(title)}</b><button class="g-sheet-close" aria-label="Close">✕</button></header>
+      <div class="g-sheet-body content">${md(text, link.path)}</div>
+      <footer>
+        <button class="g-btn primary g-sheet-done">Back to the card</button>
+        <a class="g-btn" href="${lessonLink(link.path, link.anchor)}">Open the full lesson</a>
+      </footer>
+    </div>`;
+  const close = () => {
+    back.remove();
+    document.body.style.overflow = '';
+    document.removeEventListener('keydown', onKey);
+  };
+  const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
+  back.addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    if (t === back || t.closest('.g-sheet-close, .g-sheet-done')) close();
+    else if (t.closest('a[href^="#/"]')) close(); // leaving the game for a lesson
+  });
+  document.addEventListener('keydown', onKey);
+  document.body.style.overflow = 'hidden';
+  document.body.append(back);
+}
+
+/**
+ * Two-step help under a card.
+ * Step 1, "where to look": study links that do not give the answer away.
+ * Step 2, "stumped": the caller reveals the answer.
+ */
+function helpPanel(
+  el: HTMLElement,
+  links: StudyLink[],
+  hideCode: string | null,
+  onHint: () => void,
+  onStumped: () => void,
+) {
+  el.innerHTML = `<button class="g-btn ghost g-dunno" data-hint>Not sure? Show me where to look</button>`;
+  el.addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    if (t.closest('[data-hint]')) {
+      onHint();
+      el.innerHTML = `
+        <div class="g-hintbox">
+          <div class="g-why-label">Where to look</div>
+          <p>Read this, then come back and answer. The answer stays hidden.</p>
+          <ul>${links
+            .map(
+              (l, k) =>
+                `<li><button class="g-studylink" data-k="${k}">${esc(l.section ? `${l.lesson} › ${l.section}` : l.lesson)}</button></li>`,
+            )
+            .join('')}</ul>
+          <button class="g-btn ghost g-dunno" data-stumped>I'm stumped: show me the answer</button>
+        </div>`;
+    } else if (t.closest('[data-k]')) {
+      openSheet(links[Number(t.closest<HTMLElement>('[data-k]')!.dataset.k)], hideCode);
+    } else if (t.closest('[data-stumped]')) {
+      el.remove();
+      onStumped();
+    }
+  });
+}
 
 /** "Study this" links for a snippet card. `missed` makes the block stand out. */
 function studyBlock(c: CourtCard, missed: boolean): string {
@@ -339,6 +450,8 @@ function court(root: HTMLElement) {
     let pickedLine = 0;
     let pickedCode = '';
     let dunno = false;
+    let hinted = false;
+    let verdictDone = false;
 
     root.innerHTML = `
       <div class="g-play">
@@ -347,11 +460,29 @@ function court(root: HTMLElement) {
           ${meta(c.week, c.lesson, i, cards.length)}
           ${codeLines(c.code)}
           <div class="g-stage"></div>
+          <div class="g-help"></div>
         </div>
       </div>`;
     const card = root.querySelector<HTMLElement>('.g-card')!;
     const stage = root.querySelector<HTMLElement>('.g-stage')!;
     const code = root.querySelector<HTMLElement>('.g-code')!;
+    const help = root.querySelector<HTMLElement>('.g-help')!;
+    helpPanel(
+      help,
+      c.study.slice(0, 1),
+      c.code,
+      () => {
+        hinted = true;
+        record('court', cards, i, results);
+      },
+      () => {
+        dunno = true;
+        code.removeEventListener('click', onPick);
+        code.classList.remove('pick');
+        reveal();
+      },
+    );
+    let onPick: (e: Event) => void = () => {};
 
     const verdictStage = () => {
       stage.innerHTML = `
@@ -360,12 +491,12 @@ function court(root: HTMLElement) {
           <button class="g-btn bad" data-v="fail">✗ Won't compile</button>
           <button class="g-btn good" data-v="pass">✓ Compiles</button>
         </div>
-        <button class="g-btn ghost g-dunno" data-v="idk">I don't know: show me what to study</button>
         <p class="g-hint muted">Or swipe: left for "won't compile", right for "compiles".</p>`;
       let done = false;
       const decide = (saysFails: boolean) => {
-        if (done) return;
+        if (done || dunno) return;
         done = true;
+        verdictDone = true;
         verdictOk = saysFails === !c.compiles;
         if (verdictOk && !c.compiles) lineStage();
         else reveal();
@@ -374,11 +505,7 @@ function court(root: HTMLElement) {
         const v = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-v]')?.dataset.v;
         if (!v || done) return;
         stage.removeEventListener('click', onVerdict);
-        if (v === 'idk') {
-          done = true;
-          dunno = true;
-          reveal();
-        } else decide(v === 'fail');
+        decide(v === 'fail');
       });
       onSwipe(card, (dir) => decide(dir < 0));
     };
@@ -386,7 +513,7 @@ function court(root: HTMLElement) {
     const lineStage = () => {
       stage.innerHTML = `<p class="g-prompt">Right, it fails. Tap the line rustc points at.</p>`;
       code.classList.add('pick');
-      const onPick = (e: Event) => {
+      onPick = (e: Event) => {
         const line = (e.target as HTMLElement).closest<HTMLElement>('.g-line');
         if (!line) return;
         code.removeEventListener('click', onPick);
@@ -417,7 +544,9 @@ function court(root: HTMLElement) {
     };
 
     const reveal = () => {
-      const g: Grade = !verdictOk ? 'wrong' : lineOk === false || codeOk === false ? 'partial' : 'right';
+      help.remove();
+      let g: Grade = !verdictOk ? 'wrong' : dunno || lineOk === false || codeOk === false ? 'partial' : 'right';
+      if (hinted && g === 'right') g = 'partial';
       grade(c.id, g);
       const where = c.section ? `${c.lesson} › ${c.section}` : c.lesson;
       const href = lessonLink(c.path, c.anchor);
@@ -427,17 +556,25 @@ function court(root: HTMLElement) {
       if (err) {
         for (let l = err.line[0]; l <= err.line[1]; l++) code.querySelector(`[data-line="${l}"]`)?.classList.add('blamed');
       }
-      const rows: string[] = dunno
+      const rows: string[] = dunno && !verdictDone
         ? [
-            `<li class="no">No guess. ${
+            `<li class="no">Stumped. ${
               c.compiles ? 'It compiles.' : `It does not compile: rustc points at line ${err!.line[0]}${err!.code ? ` with ${err!.code}` : ''}.`
             } This card comes back in 10 minutes.</li>`,
           ]
+        : dunno
+          ? [
+              `<li class="ok">✓ It does not compile.</li>`,
+              `<li class="no">Stumped. rustc points at line ${err!.line[0]}${
+                err!.code ? `: <b>${err!.code}</b>, ${esc(meaningOf(err!.code, err!.message))}` : ''
+              }.</li>`,
+            ]
         : [
         `<li class="${verdictOk ? 'ok' : 'no'}">${verdictOk ? '✓' : '✗'} ${cap(
           (verdictOk ? '' : 'Not quite: ') + (c.compiles ? 'it compiles.' : `it does not compile${c.errorCount && c.errorCount > 1 ? ` (${c.errorCount} errors; the first is shown)` : ''}.`
         ))}</li>`,
       ];
+      if (hinted && !dunno) rows.push(`<li class="no">You used a hint, so this card comes back in 10 minutes.</li>`);
       if (lineOk !== null)
         rows.push(
           `<li class="${lineOk ? 'ok' : 'no'}">${lineOk ? '✓' : '✗'} rustc points at line ${err!.line[0]}${
@@ -511,25 +648,37 @@ function decoder(root: HTMLElement) {
           <div class="g-snippets">${options
             .map((o, k) => `<button class="g-snippet" data-k="${k}">${codeLines(o.code, 'small')}</button>`)
             .join('')}</div>
-          <button class="g-btn ghost g-dunno" data-idk>I don't know: show me what to study</button>
+          <div class="g-help"></div>
           <div class="g-stage"></div>
         </div>
       </div>`;
     const stage = root.querySelector<HTMLElement>('.g-stage')!;
     const list = root.querySelector<HTMLElement>('.g-snippets')!;
-    const idk = root.querySelector<HTMLButtonElement>('[data-idk]')!;
-    root.querySelector('.g-card')!.addEventListener(
-      'click',
-      function pick(e) {
-        const t = e.target as HTMLElement;
-        const b = t.closest<HTMLButtonElement>('.g-snippet');
-        const dunno = !!t.closest('[data-idk]');
-        if (!b && !dunno) return;
-        e.currentTarget!.removeEventListener('click', pick);
-        idk.remove();
+    const help = root.querySelector<HTMLElement>('.g-help')!;
+    let hinted = false;
+    let answered = false;
+    helpPanel(
+      help,
+      c.study.slice(0, 1),
+      c.code,
+      () => {
+        hinted = true;
+        record('decoder', cards, i, results);
+      },
+      () => answer(null),
+    );
+    list.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('.g-snippet');
+      if (b) answer(b);
+    });
+    const answer = (b: HTMLButtonElement | null) => {
+        if (answered) return;
+        answered = true;
+        help.remove();
+        const dunno = !b;
         const chosen = b ? options[Number(b.dataset.k)] : null;
         const ok = chosen?.id === c.id;
-        const g: Grade = ok ? 'right' : 'wrong';
+        const g: Grade = ok ? (hinted ? 'partial' : 'right') : 'wrong';
         grade(c.id, g);
         list.querySelectorAll<HTMLButtonElement>('.g-snippet').forEach((el, k) => {
           el.disabled = true;
@@ -544,9 +693,9 @@ function decoder(root: HTMLElement) {
         results.push({ title: err.code ?? 'error', grade: g, href, where });
         record('decoder', cards, i + 1, results);
         const verdict = ok
-          ? '✓ Right snippet.'
+          ? `✓ Right snippet.${hinted ? ' You used a hint, so this card comes back in 10 minutes.' : ''}`
           : dunno
-            ? 'No guess. The highlighted snippet is the culprit. This card comes back in 10 minutes.'
+            ? 'Stumped. The highlighted snippet is the culprit. This card comes back in 10 minutes.'
             : '✗ Not that one. The highlighted snippet is the culprit.';
         stage.innerHTML = `
           <ul class="g-verdicts"><li class="${ok ? 'ok' : 'no'}">${verdict}</li></ul>
@@ -558,8 +707,7 @@ function decoder(root: HTMLElement) {
           </div>`;
         stage.querySelector('[data-next]')!.addEventListener('click', () => show(i + 1));
         stage.scrollIntoView({ block: 'start', behavior: 'smooth' });
-      },
-    );
+    };
     window.scrollTo(0, 0);
   };
   show(start);
@@ -577,9 +725,8 @@ function interview(root: HTMLElement) {
     clearInterval(timer);
     if (i >= cards.length) return summary(root, 'interview', results);
     const c = cards[i];
-    const refTitle = (p: string) => (files.has(p) ? titleOf(p) : p);
-    const where = refTitle(c.refs[0]);
-    const href = lessonLink(c.refs[0]);
+    const where = c.study[0].section ? `${c.study[0].lesson} › ${c.study[0].section}` : c.study[0].lesson;
+    const href = lessonLink(c.study[0].path, c.study[0].anchor);
 
     root.innerHTML = `
       <div class="g-play">
@@ -599,7 +746,7 @@ function interview(root: HTMLElement) {
         <div class="g-timer"><span style="width:100%"></span></div>
         <p class="g-prompt">Answer out loud or in your head. <span class="g-left">${left}s</span></p>
         <button class="g-btn primary" data-ready>I have my answer</button>
-        <button class="g-btn ghost g-dunno" data-idk>I don't know: show me what to study</button>
+        <div class="g-help"></div>
       </div>`;
     const bar = stage.querySelector<HTMLElement>('.g-timer span')!;
     const label = stage.querySelector<HTMLElement>('.g-left')!;
@@ -617,12 +764,24 @@ function interview(root: HTMLElement) {
       if (c.claims.length >= 2) claims();
       else selfGrade();
     });
-    stage.querySelector('[data-idk]')!.addEventListener('click', () => {
-      clearInterval(timer);
-      finish('wrong', `<ul class="g-verdicts"><li class="no">No guess. Read the answer, then the lesson below. This card comes back in 10 minutes.</li></ul>`);
-    });
+    let hinted = false;
+    helpPanel(
+      stage.querySelector<HTMLElement>('.g-help')!,
+      c.study,
+      null,
+      () => {
+        hinted = true;
+        record('interview', cards, i, results);
+      },
+      () => {
+        clearInterval(timer);
+        finish('wrong', `<ul class="g-verdicts"><li class="no">Stumped. Read the answer, then the lesson below. This card comes back in 10 minutes.</li></ul>`);
+      },
+    );
 
-    const finish = (g: Grade, body: string) => {
+    const finish = (g0: Grade, body: string) => {
+      const g: Grade = hinted && g0 === 'right' ? 'partial' : g0;
+      if (hinted && g0 === 'right') body += `<ul class="g-verdicts"><li class="no">You used a hint, so this card comes back in 10 minutes.</li></ul>`;
       grade(c.id, g);
       results.push({ title: c.question.split('\n')[0].slice(0, 80), grade: g, href, where });
       record('interview', cards, i + 1, results);
@@ -631,7 +790,9 @@ function interview(root: HTMLElement) {
         <div class="g-answer"><div class="g-why-label">${c.part === 'interview' ? 'What a strong answer contains' : 'Answer'}</div>${md(c.answer, c.refs[0])}</div>
         <div class="g-study ${g === 'right' ? '' : 'missed'}">
           <div class="g-why-label">${g === 'right' ? 'Study more' : 'Study this, then try again'}</div>
-          <ul>${c.refs.map((p) => `<li><a href="${lessonLink(p)}">${esc(refTitle(p))}</a></li>`).join('')}</ul>
+          <ul>${c.study
+            .map((s) => `<li><a href="${lessonLink(s.path, s.anchor)}">${esc(s.section ? `${s.lesson} › ${s.section}` : s.lesson)}</a></li>`)
+            .join('')}</ul>
         </div>
         <div class="g-row g-after">
           <button class="g-btn primary" data-next>Next →</button>
@@ -688,8 +849,9 @@ function interview(root: HTMLElement) {
           <button class="g-btn good" data-g="right">Nailed it</button>
         </div>`;
       stage.querySelector('.g-self')!.addEventListener('click', (e) => {
-        const g = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-g]')?.dataset.g as Grade | undefined;
-        if (!g) return;
+        const g0 = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-g]')?.dataset.g as Grade | undefined;
+        if (!g0) return;
+        const g: Grade = hinted && g0 === 'right' ? 'partial' : g0;
         grade(c.id, g);
         results.push({ title: c.question.split('\n')[0].slice(0, 80), grade: g, href, where });
         record('interview', cards, i + 1, results);

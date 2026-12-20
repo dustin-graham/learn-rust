@@ -47,6 +47,8 @@ export interface InterviewCard {
   answer: string;
   claims: string[];
   refs: string[];
+  /** Lesson sections to study (never the review page, which holds the answer). */
+  study: StudyLink[];
 }
 
 export interface WeekInfo {
