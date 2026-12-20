@@ -184,6 +184,7 @@ function compileMissing(snippets, cache) {
   try {
     execFileSync('docker', ['run', '--rm', '-v', `${dir}:/s`, RUST_IMAGE, 'bash', '-c', script], { stdio: 'inherit' });
   } catch (err) {
+    if (process.env.DECKS_STRICT) throw new Error(`Docker rustc step failed: ${err.message}`);
     // Keep dev and build working without Docker: cached snippets still make cards.
     console.warn(`build-decks: WARNING: the Docker rustc step failed (${err.message}). Is Docker running?`);
     console.warn(`build-decks: ${todo.length} new or changed snippets are left out of the decks this time.`);

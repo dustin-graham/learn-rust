@@ -1,0 +1,55 @@
+# Builds the course site and deploys it to Cloudflare (learn-rust.dustingraham.dev)
+# on every push to main. Needs one repository secret: CLOUDFLARE_API_TOKEN.
+name: Deploy site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Never run two deploys at once; a newer push waits for the running one.
+concurrency:
+  group: deploy-site
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      # rustc results for the game snippets. Only new or changed snippets go through Docker.
+      - uses: actions/cache@v6
+        with:
+          path: site/.generated/rustc-cache.json
+          key: rustc-${{ hashFiles('weeks/**/*.md') }}
+          restore-keys: rustc-
+
+      - run: npm ci
+
+      # Fail the build if the Docker rustc step fails, instead of shipping fewer cards.
+      - run: npm run build
+        env:
+          DECKS_STRICT: '1'
+
+      - name: Deploy to Cloudflare
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        run: npx wrangler deploy
+
+      - name: Skip deploy (no token yet)
+        if: env.CLOUDFLARE_API_TOKEN == ''
+        run: echo "::warning::CLOUDFLARE_API_TOKEN is not set, so the site was built but not deployed."

@@ -24,7 +24,7 @@ cd site && npm install && npm run dev
 
 Then open http://localhost:5173. Use **Export progress** in the sidebar to back up your progress or move it to another browser. Edits to the markdown appear live.
 
-The live copy is at https://learn-rust.dustingraham.dev, served by a Cloudflare Worker (`learn-rust`) that holds only static files. To publish your changes, run this from `site/` (you must be logged in with `npx wrangler login`):
+The live copy is at https://learn-rust.dustingraham.dev, served by a Cloudflare Worker (`learn-rust`) that holds only static files. Every push to `main` deploys it: see `.github/workflows/deploy-site.yml`. The workflow needs a repository secret `CLOUDFLARE_API_TOKEN` (a Cloudflare API token from the "Edit Cloudflare Workers" template). To deploy by hand instead, run this from `site/` (you must be logged in with `npx wrangler login`):
 
 ```bash
 npm run deploy

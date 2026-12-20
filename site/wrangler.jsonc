@@ -3,6 +3,8 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "learn-rust",
+  // Not a secret. Lets CI deploy with only an API token.
+  "account_id": "73d8d376943e73766c2e120e52a6494e",
   "compatibility_date": "2026-12-19",
   "assets": {
     "directory": "./dist",
