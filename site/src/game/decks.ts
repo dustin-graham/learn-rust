@@ -15,8 +15,17 @@ export interface RustcError {
   rendered: string;
 }
 
+export interface StudyLink {
+  path: string;
+  anchor: string;
+  lesson: string;
+  section: string;
+}
+
 export interface CourtCard {
   id: string;
+  /** Where to read: the card's own lesson section first, then related ones. */
+  study: StudyLink[];
   week: number;
   path: string;
   lesson: string;

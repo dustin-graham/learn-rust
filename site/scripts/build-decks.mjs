@@ -38,7 +38,7 @@ const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 /** Same rule as the site's slugify, so lesson anchors match. */
 function slugify(text) {
   return text
-    .replace(/[*_`]/g, '')
+    .replace(/[*`]/g, '')
     .toLowerCase()
     .trim()
     .replace(/[^\p{L}\p{N}\s_-]/gu, '')
@@ -135,7 +135,7 @@ function extractSnippets() {
           week: week.n,
           path,
           lesson: title,
-          section: heading ? heading.text.replace(/[*_`]/g, '') : '',
+          section: heading ? heading.text.replace(/[*`]/g, '') : '',
           anchor: heading ? slugify(heading.text) : '',
           code,
           markedFail: failing,
@@ -347,7 +347,54 @@ const cache = loadCache();
 compileMissing(snippets, cache);
 writeFileSync(CACHE_FILE, JSON.stringify(cache));
 
-const court = courtCards(snippets, cache);
+// ---------- study links ------------------------------------------------------------
+
+/** Every `##`/`###` section of every lesson, with its text, for "where to study" links. */
+function lessonSections() {
+  const out = [];
+  for (const week of weeks) {
+    for (const path of lessonsOf(week)) {
+      const md = read(path);
+      const lesson = titleOf(md, path);
+      const heads = [...md.matchAll(/^#{2,3}\s+(.+)$/gm)];
+      heads.forEach((h, k) => {
+        const end = k + 1 < heads.length ? heads[k + 1].index : md.length;
+        out.push({
+          week: week.n,
+          path,
+          lesson,
+          section: h[1].replace(/[*`]/g, ''),
+          anchor: slugify(h[1]),
+          text: md.slice(h.index, end),
+        });
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Where to study for a card: its own lesson section first, then other sections
+ * (from the same week or earlier, so no spoilers) that discuss the same error code.
+ */
+function addStudy(cards) {
+  const sections = lessonSections();
+  for (const c of cards) {
+    const study = [{ path: c.path, anchor: c.anchor, lesson: c.lesson, section: c.section }];
+    const code = c.error?.code;
+    if (code && /^E\d{4}$/.test(code)) {
+      const related = sections
+        .filter((x) => x.week <= c.week && x.text.includes(code) && !(x.path === c.path && x.anchor === c.anchor))
+        .sort((a, b) => b.text.split(code).length - a.text.split(code).length || b.week - a.week)
+        .slice(0, 3);
+      for (const x of related) study.push({ path: x.path, anchor: x.anchor, lesson: x.lesson, section: x.section });
+    }
+    c.study = study;
+  }
+  return cards;
+}
+
+const court = addStudy(courtCards(snippets, cache));
 const interview = interviewCards();
 const weekTitles = weeks.map((w) => titleOf(read(`${w.base}/README.md`), w.base).replace(/^Week\s+\d+\s*[:—–-]\s*/i, ''));
 writeFileSync(

@@ -159,6 +159,65 @@ function onSwipe(el: HTMLElement, cb: (dir: -1 | 1) => void) {
   el.addEventListener('pointercancel', end);
 }
 
+// ---------- study links ------------------------------------------------------------
+
+/** "Study this" links for a snippet card. `missed` makes the block stand out. */
+function studyBlock(c: CourtCard, missed: boolean): string {
+  const links = c.study
+    .map((s) => `<li><a href="${lessonLink(s.path, s.anchor)}">${esc(s.section ? `${s.lesson} › ${s.section}` : s.lesson)}</a></li>`)
+    .join('');
+  const code = c.error?.code;
+  const index =
+    code && /^E\d{4}$/.test(code)
+      ? `<a class="g-ext" href="https://doc.rust-lang.org/error_codes/${code}.html" target="_blank" rel="noopener">rustc's own explanation of ${code} ↗</a>`
+      : '';
+  return `<div class="g-study ${missed ? 'missed' : ''}">
+    <div class="g-why-label">${missed ? 'Study this, then try again' : 'Study more'}</div>
+    <ul>${links}</ul>${index}
+  </div>`;
+}
+
+// ---------- saved round ------------------------------------------------------------
+// Following a study link leaves the game. The round is saved, so coming back
+// (Back, or the Play link) picks up at the next card.
+
+const ROUND_KEY = 'learn-rust-round';
+
+interface SavedRound {
+  game: GameId;
+  ids: string[];
+  next: number;
+  results: Result[];
+}
+
+function savedRound(game: GameId): SavedRound | null {
+  try {
+    const r = JSON.parse(localStorage.getItem(ROUND_KEY) ?? 'null') as SavedRound | null;
+    return r && r.game === game && r.next < r.ids.length ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+const saveRound = (r: SavedRound) => localStorage.setItem(ROUND_KEY, JSON.stringify(r));
+const clearRound = () => localStorage.removeItem(ROUND_KEY);
+
+/** Resume the saved round for this game if its cards still exist, else deal a new one. */
+function deal<T extends { id: string }>(game: GameId, all: T[], fresh: () => T[]) {
+  const saved = savedRound(game);
+  if (saved) {
+    const cards = saved.ids.map((id) => all.find((c) => c.id === id));
+    if (cards.every(Boolean)) return { cards: cards as T[], start: saved.next, results: saved.results };
+  }
+  clearRound();
+  return { cards: fresh(), start: 0, results: [] as Result[] };
+}
+
+function record<T extends { id: string }>(game: GameId, cards: T[], next: number, results: Result[]) {
+  if (next >= cards.length) clearRound();
+  else saveRound({ game, ids: cards.map((c) => c.id), next, results });
+}
+
 // ---------- hub --------------------------------------------------------------------
 
 const GAMES: { id: GameId; name: string; blurb: string; icon: string }[] = [
@@ -201,7 +260,9 @@ function hub(root: HTMLElement) {
         <span><b>${s.total}</b> cards</span><span><b>${s.due}</b> due</span><span><b>${s.fresh}</b> new</span><span><b>${pct}%</b> mastered</span>
       </div>
       <div class="bar"><span style="width:${pct}%"></span></div>
-      <a class="g-btn primary" href="#/play/${g.id}" ${s.total ? '' : 'aria-disabled="true"'}>Play a round</a>
+      <a class="g-btn primary" href="#/play/${g.id}" ${s.total ? '' : 'aria-disabled="true"'}>${
+        savedRound(g.id) ? `Continue round (${savedRound(g.id)!.next + 1}/${savedRound(g.id)!.ids.length})` : 'Play a round'
+      }</a>
     </div>`;
   }).join('');
   const chosen = chosenWeeks(allWeeks);
@@ -233,6 +294,7 @@ function hub(root: HTMLElement) {
 // ---------- end of round -----------------------------------------------------------
 
 function summary(root: HTMLElement, game: GameId, results: Result[]) {
+  clearRound();
   const right = results.filter((r) => r.grade === 'right').length;
   const review = results.filter((r) => r.grade !== 'right');
   const seen = new Set<string>();
@@ -263,8 +325,7 @@ function summary(root: HTMLElement, game: GameId, results: Result[]) {
 // ---------- Borrow Court -----------------------------------------------------------
 
 function court(root: HTMLElement) {
-  const cards = courtRound();
-  const results: Result[] = [];
+  const { cards, start, results } = deal('court', pool('court') as CourtCard[], courtRound);
   if (!cards.length) return empty(root);
 
   const show = (i: number) => {
@@ -277,6 +338,7 @@ function court(root: HTMLElement) {
     let codeOk: boolean | null = null;
     let pickedLine = 0;
     let pickedCode = '';
+    let dunno = false;
 
     root.innerHTML = `
       <div class="g-play">
@@ -298,6 +360,7 @@ function court(root: HTMLElement) {
           <button class="g-btn bad" data-v="fail">✗ Won't compile</button>
           <button class="g-btn good" data-v="pass">✓ Compiles</button>
         </div>
+        <button class="g-btn ghost g-dunno" data-v="idk">I don't know: show me what to study</button>
         <p class="g-hint muted">Or swipe: left for "won't compile", right for "compiles".</p>`;
       let done = false;
       const decide = (saysFails: boolean) => {
@@ -307,9 +370,15 @@ function court(root: HTMLElement) {
         if (verdictOk && !c.compiles) lineStage();
         else reveal();
       };
-      stage.querySelector('.g-verdict')!.addEventListener('click', (e) => {
+      stage.addEventListener('click', function onVerdict(e) {
         const v = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-v]')?.dataset.v;
-        if (v) decide(v === 'fail');
+        if (!v || done) return;
+        stage.removeEventListener('click', onVerdict);
+        if (v === 'idk') {
+          done = true;
+          dunno = true;
+          reveal();
+        } else decide(v === 'fail');
       });
       onSwipe(card, (dir) => decide(dir < 0));
     };
@@ -353,11 +422,18 @@ function court(root: HTMLElement) {
       const where = c.section ? `${c.lesson} › ${c.section}` : c.lesson;
       const href = lessonLink(c.path, c.anchor);
       results.push({ title: c.compiles ? 'compiles' : err?.code ?? 'error', grade: g, href, where });
+      record('court', cards, i + 1, results);
 
       if (err) {
         for (let l = err.line[0]; l <= err.line[1]; l++) code.querySelector(`[data-line="${l}"]`)?.classList.add('blamed');
       }
-      const rows: string[] = [
+      const rows: string[] = dunno
+        ? [
+            `<li class="no">No guess. ${
+              c.compiles ? 'It compiles.' : `It does not compile: rustc points at line ${err!.line[0]}${err!.code ? ` with ${err!.code}` : ''}.`
+            } This card comes back in 10 minutes.</li>`,
+          ]
+        : [
         `<li class="${verdictOk ? 'ok' : 'no'}">${verdictOk ? '✓' : '✗'} ${cap(
           (verdictOk ? '' : 'Not quite: ') + (c.compiles ? 'it compiles.' : `it does not compile${c.errorCount && c.errorCount > 1 ? ` (${c.errorCount} errors; the first is shown)` : ''}.`
         ))}</li>`,
@@ -378,8 +454,8 @@ function court(root: HTMLElement) {
         <ul class="g-verdicts">${rows.join('')}</ul>
         ${err ? `<pre class="g-rustc">${esc(err.rendered)}</pre>` : ''}
         ${c.why ? `<div class="g-why"><div class="g-why-label">From the lesson</div>${md(c.why, c.path)}</div>` : ''}
+        ${studyBlock(c, g !== 'right')}
         <div class="g-row g-after">
-          <a class="g-btn" href="${href}">Read: ${esc(where)}</a>
           <button class="g-btn primary" data-next>Next →</button>
         </div>`;
       stage.querySelector('[data-next]')!.addEventListener('click', () => show(i + 1));
@@ -390,7 +466,7 @@ function court(root: HTMLElement) {
     verdictStage();
     window.scrollTo(0, 0);
   };
-  show(0);
+  show(start);
 }
 
 // ---------- Error Decoder ----------------------------------------------------------
@@ -400,8 +476,7 @@ const mask = (s: string) => esc(s).replace(/`[^`]*`/g, '<code>…</code>');
 
 function decoder(root: HTMLElement) {
   const all = pool('decoder') as CourtCard[];
-  const cards = pickRound(all, ROUND);
-  const results: Result[] = [];
+  const { cards, start, results } = deal('decoder', all, () => pickRound(all, ROUND));
   if (!cards.length) return empty(root);
   // Distractors may come from any open week's failing snippets.
   const others = courtCards.filter((c) => !c.compiles && c.error);
@@ -436,19 +511,24 @@ function decoder(root: HTMLElement) {
           <div class="g-snippets">${options
             .map((o, k) => `<button class="g-snippet" data-k="${k}">${codeLines(o.code, 'small')}</button>`)
             .join('')}</div>
+          <button class="g-btn ghost g-dunno" data-idk>I don't know: show me what to study</button>
           <div class="g-stage"></div>
         </div>
       </div>`;
     const stage = root.querySelector<HTMLElement>('.g-stage')!;
     const list = root.querySelector<HTMLElement>('.g-snippets')!;
-    list.addEventListener(
+    const idk = root.querySelector<HTMLButtonElement>('[data-idk]')!;
+    root.querySelector('.g-card')!.addEventListener(
       'click',
       function pick(e) {
-        const b = (e.target as HTMLElement).closest<HTMLButtonElement>('.g-snippet');
-        if (!b) return;
-        list.removeEventListener('click', pick);
-        const chosen = options[Number(b.dataset.k)];
-        const ok = chosen.id === c.id;
+        const t = e.target as HTMLElement;
+        const b = t.closest<HTMLButtonElement>('.g-snippet');
+        const dunno = !!t.closest('[data-idk]');
+        if (!b && !dunno) return;
+        e.currentTarget!.removeEventListener('click', pick);
+        idk.remove();
+        const chosen = b ? options[Number(b.dataset.k)] : null;
+        const ok = chosen?.id === c.id;
         const g: Grade = ok ? 'right' : 'wrong';
         grade(c.id, g);
         list.querySelectorAll<HTMLButtonElement>('.g-snippet').forEach((el, k) => {
@@ -462,12 +542,18 @@ function decoder(root: HTMLElement) {
         const where = c.section ? `${c.lesson} › ${c.section}` : c.lesson;
         const href = lessonLink(c.path, c.anchor);
         results.push({ title: err.code ?? 'error', grade: g, href, where });
+        record('decoder', cards, i + 1, results);
+        const verdict = ok
+          ? '✓ Right snippet.'
+          : dunno
+            ? 'No guess. The highlighted snippet is the culprit. This card comes back in 10 minutes.'
+            : '✗ Not that one. The highlighted snippet is the culprit.';
         stage.innerHTML = `
-          <ul class="g-verdicts"><li class="${ok ? 'ok' : 'no'}">${ok ? '✓ Right snippet.' : '✗ Not that one. The highlighted snippet is the culprit.'}</li></ul>
+          <ul class="g-verdicts"><li class="${ok ? 'ok' : 'no'}">${verdict}</li></ul>
           <pre class="g-rustc">${esc(err.rendered)}</pre>
           ${c.why ? `<div class="g-why"><div class="g-why-label">From the lesson</div>${md(c.why, c.path)}</div>` : ''}
+          ${studyBlock(c, !ok)}
           <div class="g-row g-after">
-            <a class="g-btn" href="${href}">Read: ${esc(where)}</a>
             <button class="g-btn primary" data-next>Next →</button>
           </div>`;
         stage.querySelector('[data-next]')!.addEventListener('click', () => show(i + 1));
@@ -476,15 +562,14 @@ function decoder(root: HTMLElement) {
     );
     window.scrollTo(0, 0);
   };
-  show(0);
+  show(start);
 }
 
 // ---------- Interview Round --------------------------------------------------------
 
 function interview(root: HTMLElement) {
   const all = pool('interview') as InterviewCard[];
-  const cards = pickRound(all, ROUND);
-  const results: Result[] = [];
+  const { cards, start, results } = deal('interview', all, () => pickRound(all, ROUND));
   if (!cards.length) return empty(root);
   let timer = 0;
 
@@ -514,6 +599,7 @@ function interview(root: HTMLElement) {
         <div class="g-timer"><span style="width:100%"></span></div>
         <p class="g-prompt">Answer out loud or in your head. <span class="g-left">${left}s</span></p>
         <button class="g-btn primary" data-ready>I have my answer</button>
+        <button class="g-btn ghost g-dunno" data-idk>I don't know: show me what to study</button>
       </div>`;
     const bar = stage.querySelector<HTMLElement>('.g-timer span')!;
     const label = stage.querySelector<HTMLElement>('.g-left')!;
@@ -531,15 +617,23 @@ function interview(root: HTMLElement) {
       if (c.claims.length >= 2) claims();
       else selfGrade();
     });
+    stage.querySelector('[data-idk]')!.addEventListener('click', () => {
+      clearInterval(timer);
+      finish('wrong', `<ul class="g-verdicts"><li class="no">No guess. Read the answer, then the lesson below. This card comes back in 10 minutes.</li></ul>`);
+    });
 
     const finish = (g: Grade, body: string) => {
       grade(c.id, g);
       results.push({ title: c.question.split('\n')[0].slice(0, 80), grade: g, href, where });
+      record('interview', cards, i + 1, results);
       stage.innerHTML = `
         ${body}
         <div class="g-answer"><div class="g-why-label">${c.part === 'interview' ? 'What a strong answer contains' : 'Answer'}</div>${md(c.answer, c.refs[0])}</div>
+        <div class="g-study ${g === 'right' ? '' : 'missed'}">
+          <div class="g-why-label">${g === 'right' ? 'Study more' : 'Study this, then try again'}</div>
+          <ul>${c.refs.map((p) => `<li><a href="${lessonLink(p)}">${esc(refTitle(p))}</a></li>`).join('')}</ul>
+        </div>
         <div class="g-row g-after">
-          ${c.refs.map((p) => `<a class="g-btn" href="${lessonLink(p)}">Read: ${esc(refTitle(p))}</a>`).join('')}
           <button class="g-btn primary" data-next>Next →</button>
         </div>`;
       stage.querySelector('[data-next]')!.addEventListener('click', () => show(i + 1));
@@ -598,12 +692,13 @@ function interview(root: HTMLElement) {
         if (!g) return;
         grade(c.id, g);
         results.push({ title: c.question.split('\n')[0].slice(0, 80), grade: g, href, where });
+        record('interview', cards, i + 1, results);
         show(i + 1);
       });
     };
     window.scrollTo(0, 0);
   };
-  show(0);
+  show(start);
 }
 
 // ---------- entry ------------------------------------------------------------------
