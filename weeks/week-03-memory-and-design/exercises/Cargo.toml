@@ -1,0 +1,8 @@
+[package]
+name = "week03"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Week 3 exercises: smart pointers, interior mutability, API design, graphs, heaps, tries, arenas."
+
+[dependencies]

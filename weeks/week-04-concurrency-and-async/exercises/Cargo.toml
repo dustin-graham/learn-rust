@@ -1,0 +1,16 @@
+[package]
+name = "week04"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Week 4 exercises: threads, Send/Sync, atomics, rayon, tokio, streams, and an async event store."
+
+[dependencies]
+crossbeam = "0.8"
+futures = "0.3"
+rayon = "1"
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full", "test-util"] }

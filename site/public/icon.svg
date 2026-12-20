@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="0" fill="#b7410e"/>
+  <g fill="#fff">
+    <!-- claws -->
+    <path d="M118 150c-30 10-46 42-36 72 6 18 20 30 36 34l10-28c-10-3-17-11-19-21-3-15 6-29 20-33l-11-24z"/>
+    <path d="M150 128l-20 26c18 4 28 22 22 40-2 7-7 13-13 16l14 26c14-7 24-20 28-36 8-32-6-62-31-72z"/>
+    <path d="M394 150c30 10 46 42 36 72-6 18-20 30-36 34l-10-28c10-3 17-11 19-21 3-15-6-29-20-33l11-24z"/>
+    <path d="M362 128l20 26c-18 4-28 22-22 40 2 7 7 13 13 16l-14 26c-14-7-24-20-28-36-8-32 6-62 31-72z"/>
+    <!-- arms -->
+    <rect x="150" y="236" width="26" height="70" rx="13" transform="rotate(-30 163 271)"/>
+    <rect x="336" y="236" width="26" height="70" rx="13" transform="rotate(30 349 271)"/>
+    <!-- legs -->
+    <rect x="96" y="318" width="80" height="22" rx="11" transform="rotate(-12 136 329)"/>
+    <rect x="100" y="356" width="78" height="22" rx="11" transform="rotate(10 139 367)"/>
+    <rect x="336" y="318" width="80" height="22" rx="11" transform="rotate(12 376 329)"/>
+    <rect x="334" y="356" width="78" height="22" rx="11" transform="rotate(-10 373 367)"/>
+    <!-- body -->
+    <ellipse cx="256" cy="330" rx="104" ry="72"/>
+    <!-- eyes -->
+    <rect x="216" y="232" width="14" height="40" rx="7"/>
+    <rect x="282" y="232" width="14" height="40" rx="7"/>
+    <circle cx="223" cy="230" r="16"/>
+    <circle cx="289" cy="230" r="16"/>
+  </g>
+  <circle cx="223" cy="230" r="7" fill="#1f2328"/>
+  <circle cx="289" cy="230" r="7" fill="#1f2328"/>
+</svg>

@@ -1,0 +1,30 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "course-site",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "site/node_modules/vite/bin/vite.js",
+        "site",
+        "--port",
+        "5173",
+        "--strictPort"
+      ],
+      "port": 5173
+    },
+    {
+      "name": "course-site-built",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "site/node_modules/vite/bin/vite.js",
+        "preview",
+        "site",
+        "--port",
+        "4173",
+        "--strictPort"
+      ],
+      "port": 4173
+    }
+  ]
+}

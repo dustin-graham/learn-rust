@@ -1,0 +1,11 @@
+target/
+Cargo.lock
+.DS_Store
+node_modules/
+dist/
+.wrangler/
+site/.generated/
+.claude/settings.local.json
+.env*
+.dev.vars*
+weeks/*/scratch/

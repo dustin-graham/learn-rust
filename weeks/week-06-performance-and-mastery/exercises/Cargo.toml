@@ -1,0 +1,18 @@
+[package]
+name = "week06"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Week 6 exercises: performance, layout, unsafe, macros, and event versioning."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+criterion = "0.8"
+
+[[bench]]
+name = "week06"
+harness = false

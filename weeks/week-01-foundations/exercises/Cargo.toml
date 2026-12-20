@@ -1,0 +1,8 @@
+[package]
+name = "week01"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Week 1 exercises: foundations and ownership."
+
+[dependencies]

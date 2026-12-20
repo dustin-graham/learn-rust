@@ -1,0 +1,4 @@
+[workspace]
+resolver = "3"
+members = ["weeks/*/exercises", "weeks/week-01-foundations/scratch/hello"]
+exclude = ["capstone"]
